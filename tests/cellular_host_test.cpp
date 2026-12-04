@@ -38,6 +38,16 @@ static bool injectTestStop = false;
 static bool injectIncoming = false;
 static std::string incomingPdu;
 
+#ifdef BSM_ALERT_AUDIO_AMR
+static const std::string playbackCommand = std::string("AT+CCMXPLAY=\"") + AUDIO_PATH + "\",1,0\r\n";
+static constexpr char playbackSuccess[] = "\r\nOK\r\n+AUDIOSTATE: audio play stop\r\n";
+static constexpr char playbackFailure[] = "\r\nOK\r\n+AUDIOSTATE: audio play error\r\n";
+#else
+static const std::string playbackCommand = std::string("AT+CCMXPLAYWAV=\"") + AUDIO_PATH + "\",1\r\n";
+static constexpr char playbackSuccess[] = "\r\nOK\r\n+WAVSTATE: wav play stop\r\n";
+static constexpr char playbackFailure[] = "\r\nERROR\r\n";
+#endif
+
 uint32_t millis() { return now; }
 int64_t esp_timer_get_time() { return buttonUs; }
 void delay(uint32_t ms) {
@@ -94,11 +104,9 @@ void test_on_write(HardwareSerial &serial, char c) {
         if (voiceCase == VoiceCase::DialFail) response = "\r\nERROR\r\n";
     } else if (commandLine == "AT+CHUP\r\n") {
         dialed = false;
-    } else if (commandLine.find("AT+CCMXPLAYWAV=") == 0 &&
-               commandLine.find("=?") == std::string::npos) {
+    } else if (commandLine == playbackCommand) {
         if(cancelPlay) primary.rx += "ALERT_STOP\n";
-        response = voiceCase == VoiceCase::PlaybackFail ? "\r\nERROR\r\n" :
-            "\r\nOK\r\n+WAVSTATE: wav play stop\r\n";
+        response = voiceCase == VoiceCase::PlaybackFail ? playbackFailure : playbackSuccess;
     } else if (commandLine == "AT+CPIN?\r\n")
         response = modemCase == ModemCase::NoSim ? "\r\n+CME ERROR: 10\r\n" : "\r\n+CPIN: READY\r\nOK\r\n";
     else if (commandLine == "AT+CREG?\r\n")
@@ -442,7 +450,9 @@ static void test_voice() {
     incomingPdu = "00040B915155214365F700004210203040500005C82293F904";
     injectIncoming = true;
     injectBusyCommand = injectHornDuringSms = true;
-    assert(!sms_service::call("+15551234567", primary_link::poll));
+    request("CALL|911\n");
+    assert(primary.tx.find("CALL_RESULT|OK\n") != std::string::npos);
+    assert(modem.tx.find("ATD911;\r\n") != std::string::npos);
     assert(primary.tx.find("RESULT|ERROR|BUSY") != std::string::npos);
     assert(primary.tx.find("HORN_RESULT|ERROR|BUSY") != std::string::npos);
     assert(MCP2515::frames.empty());
@@ -462,6 +472,7 @@ static void test_voice() {
         assert(result);
         assert(std::string(result) == (scenario == VoiceCase::NoAnswer ? "CALL_NOT_ANSWERED" :
             scenario == VoiceCase::DialFail ? "CALL_DIAL_FAILED" : "PLAYBACK_FAILED"));
+        if (scenario == VoiceCase::PlaybackFail) assert(now < AUDIO_DURATION_MS + 10000);
         assert(modem.tx.find("AT+CHUP") != std::string::npos);
         assert(!sms_service::voiceConnected);
     }
@@ -469,7 +480,7 @@ static void test_voice() {
     assert(!sms_service::call("+15551234567", primary_link::poll));
     assert(sms_service::audioReady && !sms_service::transferUncertain);
     assert(modem.tx.find("ATD+15551234567;") != std::string::npos);
-    assert(modem.tx.find("AT+CCMXPLAYWAV=\"") != std::string::npos);
+    assert(modem.tx.find(playbackCommand) != std::string::npos);
     reset(); voiceCase = VoiceCase::UploadFail;
     assert(std::string(sms_service::call("+15551234567", primary_link::poll)) == "AUDIO_TRANSFER_UNCERTAIN");
     assert(modem.tx.find("ATD") == std::string::npos);
@@ -537,15 +548,16 @@ static void test_dashboard_commands() {
     assert(submissions==(SEND_REAL_SMS ? 1u : 0u));
 
     reset();
-    request("TEST_CALL|933\n");
+    request("TEST_CALL|911\n");
     if (ENABLE_VOICE_CALLS) {
         assert(primary.tx=="CALL_ACCEPTED\nCALL_RESULT|OK\n");
-        assert(modem.tx.find("ATD933;\r\n")!=std::string::npos);
-        assert(modem.tx.find("AT+CCMXPLAYWAV=\"")!=std::string::npos);
+        assert(modem.tx.find("ATD911;\r\n")!=std::string::npos);
+        assert(modem.tx.find(playbackCommand) != std::string::npos);
         assert(modem.tx.find("AT+CHUP\r\n")!=std::string::npos);
         assert(!dialed && !sms_service::voiceConnected);
     } else {
         assert(primary.tx=="CALL_ACCEPTED\nCALL_RESULT|ERROR|DRY_RUN\n");
+        assert(modem.tx.empty());
     }
 }
 

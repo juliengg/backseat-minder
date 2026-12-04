@@ -220,17 +220,19 @@ int main() {
     assert(cellular_diagnostics_json(received_json, sizeof(received_json)) > 0);
 
     reset();
-    cellular::Request voice; voice.action=cellular::Action::Call; strcpy(voice.sms.number,"933");
+    cellular::Request voice;
+    assert(cellular_link_send_call("911")==ESP_OK);
+    assert(xQueueReceive(requests, &voice, 0)==pdTRUE);
     responses={{20000,"CALL_ACCEPTED\n"},{40000,"CALL_RESULT|OK\n"}};
-    transact(voice);assert(tx=="CALL|933\n"&&nowUs==40000);
+    transact(voice);assert(tx=="CALL|911\n"&&nowUs==40000);
 
     reset();
-    assert(cellular_link_send_call("933", true)==ESP_OK);
+    assert(cellular_link_send_call("911", true)==ESP_OK);
     assert(xQueueReceive(requests, &voice, 0)==pdTRUE);
     cancelTestAt=20000;
     responses={{20000,"CALL_ACCEPTED\n"},{40000,"CALL_RESULT|ERROR|CANCELLED\n"}};
     transact(voice);
-    assert(tx=="TEST_CALL|933\nTEST_STOP\n" && nowUs==40000 && !cellular_link_cancel_pending());
+    assert(tx=="TEST_CALL|911\nTEST_STOP\n" && nowUs==40000 && !cellular_link_cancel_pending());
 
     reset();
     assert(cellular_link_send_horn(true)==ESP_OK);

@@ -61,7 +61,7 @@ int main(){
     assert(!alert_runtime_suppressed()&&!savedLatch);
     now=8000000;alert_runtime_poll(true,away);
     for(int i=0;i<=60;++i){now=8000000+i*3000000LL;alert_runtime_sample(90+float(i)/10,true);alert_runtime_poll(true,away);}
-    assert(calls.size()==1&&calls[0]=="+13464421981");
+    assert(calls.size()==1&&calls[0]=="911");
     const auto elapsed_before_call_reboot=workflow.elapsed(now_ms());
     workflow=alert::Workflow{};now=0;alert_runtime_init();
     assert(alert_runtime_active() && workflow.call_attempted && !workflow.forecast_valid);
@@ -160,7 +160,7 @@ int main(){
     callEnabled=true;
     alert_runtime_poll_tests(telemetry_test::CALL);
     alert_runtime_poll_tests(telemetry_test::HORN);
-    assert(testHorns==1 && testCalls==std::vector<std::string>{alert::EMERGENCY_SERVICES_NUMBER});
+    assert(testHorns==1 && testCalls==std::vector<std::string>{"911"});
     assert(workflow.state==alert::State::Armed && !workflow.call_attempted);
     assert(savedIncident==before_tests && cancels==before_cancels && alarms==before_alarms);
 

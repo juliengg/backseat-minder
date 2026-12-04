@@ -16,6 +16,11 @@ RX_UUID = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'
 FRAGMENT = struct.Struct('<2sHII')
 LIMITS = {b'BSMT':1024,b'BSMC':10000,b'BSMP':512,b'BSMF':200000,b'BSMH':8000,b'BSMD':5}
 TEST_COMMANDS = {"SMS": b"SEND_SMS\n", "Call": b"TEST_CALL\n", "Horn": b"TEST_HORN\n"}
+WRITE_TIMEOUT = 5
+
+
+class BluetoothCommandNotSent(OSError):
+    """The connection was unavailable before the GATT write started."""
 
 
 class FragmentAssembler:
@@ -112,7 +117,8 @@ class BluetoothSerial:
 
     def _notify(self, _characteristic, data):
         with self._lock:
-            if not self._open:
+            # Buffer notifications that arrive during subscription setup.
+            if self._client is None:
                 return
             packet = self._assembler.feed(data)
             if packet is not None:
@@ -121,8 +127,11 @@ class BluetoothSerial:
                     self._session += 1  # Tell the viewer to discard its partial packet.
                 self._rx.extend(packet)
 
-    def _disconnected(self, _client=None):
+    def _disconnected(self, client=None):
         with self._lock:
+            if client is not None and self._client is not client:
+                return
+            self._client = None
             self._open = False
             self._rx.clear()
             self._assembler.reset()
@@ -150,12 +159,14 @@ class BluetoothSerial:
                     async with self.client_factory(device, disconnected_callback=self._disconnected,
                                                    pair=True,timeout=30,services=[SERVICE_UUID],
                                                    winrt={"use_cached_services": False}) as client:
-                        self._client = client
-                        # Open before notify registration: an immediate first packet is valid.
                         with self._lock:
-                            self._rx.clear(); self._assembler.reset(); self._session+=1; self._open=True
+                            self._client = client
+                            self._session += 1
                         await client.start_notify(TX_UUID,self._notify)
-                        self.status = 'Bluetooth connected (encrypted telemetry)'
+                        with self._lock:
+                            if self._client is client and client.is_connected:
+                                self._open = True
+                                self.status = 'Bluetooth connected (encrypted telemetry)'
                         while client.is_connected and not self._stop.is_set():
                             await asyncio.sleep(.05)
                 except asyncio.CancelledError:
@@ -163,7 +174,6 @@ class BluetoothSerial:
                 except Exception as error:
                     self.status = f'Bluetooth: {error}; reconnecting...'
                 finally:
-                    self._client = None
                     # Retain the concrete connection error for the viewer.
                     status = self.status
                     self._disconnected()
@@ -183,22 +193,45 @@ class BluetoothSerial:
         except Exception as error:
             self.status=f'Bluetooth worker stopped: {error}'
 
-    def write(self, data):
+    def write_async(self, data):
         # Match USB's deliberately narrow control surface; no arbitrary recipient/AT.
         if data not in TEST_COMMANDS.values():
             raise OSError('Unsupported Bluetooth command')
-        loop, client = self._loop, self._client
-        if not self.is_open or loop is None or client is None:
-            raise OSError('Bluetooth disconnected; command not submitted')
+        with self._lock:
+            loop, client = self._loop, self._client
+            if not self._open or loop is None or self._stop.is_set():
+                raise BluetoothCommandNotSent('Bluetooth disconnected')
+
         async def submit():
-            await client.write_gatt_char(RX_UUID,data,response=True)
-        future=asyncio.run_coroutine_threadsafe(submit(),loop)
+            if self._stop.is_set() or self._client is not client or not client.is_connected:
+                raise BluetoothCommandNotSent('Bluetooth connection changed')
+            await client.write_gatt_char(RX_UUID, data, response=True)
+            return len(data)
+
+        async def send_with_timeout():
+            try:
+                return await asyncio.wait_for(submit(), timeout=WRITE_TIMEOUT)
+            except BluetoothCommandNotSent:
+                raise
+            except asyncio.TimeoutError as error:
+                raise OSError(f'No Bluetooth write response within {WRITE_TIMEOUT} seconds') from error
+            except Exception as error:
+                raise OSError(str(error) or type(error).__name__) from error
+
+        send = send_with_timeout()
         try:
-            future.result(timeout=1)
-        except (Exception,concurrent.futures.TimeoutError) as error:
+            return asyncio.run_coroutine_threadsafe(send, loop)
+        except RuntimeError as error:
+            send.close()
+            raise BluetoothCommandNotSent('Bluetooth disconnected') from error
+
+    def write(self, data):
+        future = self.write_async(data)
+        try:
+            return future.result(timeout=WRITE_TIMEOUT + 1)
+        except (concurrent.futures.TimeoutError, concurrent.futures.CancelledError) as error:
             future.cancel()
-            raise OSError('Bluetooth write failed; command outcome unknown; no retry') from error
-        return len(data)
+            raise OSError('Bluetooth write outcome unknown') from error
 
     def close(self):
         self._stop.set()

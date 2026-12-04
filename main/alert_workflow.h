@@ -7,7 +7,6 @@
 
 namespace alert {
 constexpr float FORECAST_THRESHOLD_F = 104.0f;
-constexpr char EMERGENCY_SERVICES_NUMBER[] = "+13464421981";
 enum class State { NotArmed, Armed, Active, Suppressed };
 enum class Kind { Text, Call, Horn };
 struct Action { Kind kind; char number[32] = {}; char message[161] = {}; };
@@ -142,7 +141,7 @@ public:
         // Call has priority over texts waiting for the modem. Horn start is brief.
         if (horn_pending) { out = {}; out.kind=Kind::Horn; return true; }
         if (call_pending && !call_attempted) {
-            out={}; out.kind=Kind::Call; std::strcpy(out.number,EMERGENCY_SERVICES_NUMBER); return true;
+            out={}; out.kind=Kind::Call; std::strcpy(out.number,cellular::EMERGENCY_SERVICES_NUMBER); return true;
         }
         if (!queued) return false;
         out=queue[0]; return true;

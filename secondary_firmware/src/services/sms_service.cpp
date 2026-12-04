@@ -10,13 +10,26 @@
 
 namespace sms_service {
 namespace {
+#ifdef BSM_ALERT_AUDIO_AMR
+constexpr auto &audioData = AUDIO_AMR;
+constexpr char audioPlayCommand[] = "AT+CCMXPLAY";
+constexpr char audioPlayOptions[] = ",1,0";
+constexpr char audioPlayDone[] = "+AUDIOSTATE: audio play stop";
+constexpr char audioPlayError[] = "+AUDIOSTATE: audio play error";
+#else
+constexpr auto &audioData = AUDIO_WAV;
+constexpr char audioPlayCommand[] = "AT+CCMXPLAYWAV";
+constexpr char audioPlayOptions[] = ",1";
+constexpr char audioPlayDone[] = "+WAVSTATE: wav play stop";
+constexpr char audioPlayError[] = "wav play error";
+#endif
 HardwareSerial modem(1);
 uint32_t transactionStarted = 0;
 uint32_t transactionLimit = cellular::MODEM_TIMEOUT_MS;
 bool calling = false, voiceConnected = false;
 bool cancelRequested = false, privateReply = false, reserved = false;
 bool abortableTestSms = false;
-bool voiceEnded = false, wavDone = false, wavError = false;
+bool voiceEnded = false, playbackDone = false, playbackError = false;
 bool audioReady = false, transferUncertain = false;
 uint32_t modemStarted = 0;
 void (*servicePrimary)() = nullptr;
@@ -79,8 +92,11 @@ void modemInput(char c) {
     voiceConnected = false;
   }
   if (calling) {
-    if (!strcmp(line, "+WAVSTATE: wav play stop")) wavDone = true;
-    if (strstr(line, "wav play error")) wavError = true;
+    if (!strncmp(line, "+AUDIOSTATE:", sizeof("+AUDIOSTATE:") - 1) ||
+        !strncmp(line, "+WAVSTATE:", sizeof("+WAVSTATE:") - 1))
+      Serial.printf("[Voice] %s\n", line);
+    if (!strcmp(line, audioPlayDone)) playbackDone = true;
+    if (strstr(line, audioPlayError)) playbackError = true;
   }
   if (strncmp(line, "+CMTI:", 6) == 0) {
     PendingSms item = {};
@@ -149,7 +165,7 @@ void drain() {
 
 void begin() {
   cancelRequested = privateReply = reserved = false;
-  calling = voiceConnected = voiceEnded = wavDone = wavError = false;
+  calling = voiceConnected = voiceEnded = playbackDone = playbackError = false;
   // Audio cache is valid only for the current modem/ESP32 boot session.
   audioReady = transferUncertain = false;
   transactionLimit = cellular::MODEM_TIMEOUT_MS;
@@ -444,13 +460,14 @@ const char *call(const char *number, void (*service)(), bool test) {
       !command("AT+CMGF=0", reply, sizeof(reply))) return "MODEM_SETUP";
   if (voiceState(reply, sizeof(reply)) != 0) return "CALL_BUSY_OR_UNKNOWN";
   if (!audioReady) {
-    if (!command("AT+CCMXPLAYWAV=?", reply, sizeof(reply)) ||
-        !command("AT+FSCD=E:/", reply, sizeof(reply))) return "AUDIO_SETUP";
     char at[96];
+    snprintf(at, sizeof(at), "%s=?", audioPlayCommand);
+    if (!command(at, reply, sizeof(reply)) ||
+        !command("AT+FSCD=E:/", reply, sizeof(reply))) return "AUDIO_SETUP";
     snprintf(at, sizeof(at), "AT+FSDEL=%s", AUDIO_PATH + 3);
     command(at, reply, sizeof(reply)); // Missing generated file is normal.
     snprintf(at, sizeof(at), "AT+CFTRANRX=\"%s\",%u", AUDIO_PATH,
-             static_cast<unsigned>(sizeof(AUDIO_WAV)));
+             static_cast<unsigned>(sizeof(audioData)));
     drain();
     modem.printf("%s\r\n", at);
     // From this point a timeout may leave the modem in binary receive mode.
@@ -464,9 +481,9 @@ const char *call(const char *number, void (*service)(), bool test) {
     auto receiveUpload = [&]() {
       while (modem.available()) {
         const uint8_t byte = static_cast<uint8_t>(modem.read());
-        if (!echoStarted && echoed == 0 && byte == AUDIO_WAV[0]) echoStarted = true;
-        if (echoStarted && echoed < sizeof(AUDIO_WAV)) {
-          if (byte != AUDIO_WAV[echoed]) uploadError = true;
+        if (!echoStarted && echoed == 0 && byte == audioData[0]) echoStarted = true;
+        if (echoStarted && echoed < sizeof(audioData)) {
+          if (byte != audioData[echoed]) uploadError = true;
           ++echoed;
           continue;
         }
@@ -478,11 +495,11 @@ const char *call(const char *number, void (*service)(), bool test) {
         }
       }
     };
-    for (size_t offset = 0; offset < sizeof(AUDIO_WAV); offset += 256) {
+    for (size_t offset = 0; offset < sizeof(audioData); offset += 256) {
       if (transactionExpired()) return "AUDIO_TRANSFER_UNCERTAIN";
-      const size_t remaining = sizeof(AUDIO_WAV) - offset;
+      const size_t remaining = sizeof(audioData) - offset;
       const size_t count = remaining < 256 ? remaining : 256;
-      if (modem.write(AUDIO_WAV + offset, count) != count)
+      if (modem.write(audioData + offset, count) != count)
         return "AUDIO_TRANSFER_UNCERTAIN";
       modem.flush();
       receiveUpload();
@@ -495,10 +512,10 @@ const char *call(const char *number, void (*service)(), bool test) {
       receiveUpload();
       serviceDelay(2);
     }
-    Serial.printf("WAV upload: %u bytes sent, %u echo bytes received, final OK=%d.\n",
-                  static_cast<unsigned>(sizeof(AUDIO_WAV)),
+    Serial.printf("Alert audio upload: %u bytes sent, %u echo bytes received, final OK=%d.\n",
+                  static_cast<unsigned>(sizeof(audioData)),
                   static_cast<unsigned>(echoed), uploadOk);
-    if (!uploadOk || uploadError || (echoStarted && echoed != sizeof(AUDIO_WAV)))
+    if (!uploadOk || uploadError || (echoStarted && echoed != sizeof(audioData)))
       return "AUDIO_TRANSFER_UNCERTAIN";
     transferUncertain = false;
     audioReady = true;
@@ -516,7 +533,7 @@ const char *call(const char *number, void (*service)(), bool test) {
     return reason;
   };
   if (cancelRequested) return "CANCELLED";
-  voiceEnded = wavDone = wavError = false;
+  voiceEnded = playbackDone = playbackError = false;
   drain();
   Serial.println("Dialing voice call (recipient redacted).");
   modem.printf("ATD%s;\r\n", number);
@@ -541,10 +558,10 @@ const char *call(const char *number, void (*service)(), bool test) {
   if (cancelRequested) return endAttempt("CANCELLED");
   if (voiceEnded) return "CALL_DISCONNECTED";
   char play[96];
-  snprintf(play, sizeof(play), "AT+CCMXPLAYWAV=\"%s\",1", AUDIO_PATH);
+  snprintf(play, sizeof(play), "%s=\"%s\"%s", audioPlayCommand, AUDIO_PATH, audioPlayOptions);
   if (!command(play, reply, sizeof(reply))) return endAttempt(cancelRequested?"CANCELLED":"PLAYBACK_FAILED");
   const uint32_t started = millis();
-  while (!wavDone && !wavError && !voiceEnded && !transactionExpired() &&
+  while (!playbackDone && !playbackError && !voiceEnded && !transactionExpired() &&
          millis() - started < AUDIO_DURATION_MS + 10000) {
     can_horn::poll();
     if (servicePrimary) servicePrimary();
@@ -554,7 +571,7 @@ const char *call(const char *number, void (*service)(), bool test) {
     delay(2);
   }
   if (voiceEnded) return "CALL_DISCONNECTED";
-  if (wavDone && !wavError) return test ? endAttempt(nullptr) : nullptr;
+  if (playbackDone && !playbackError) return test ? endAttempt(nullptr) : nullptr;
   return endAttempt(cancelRequested?"CANCELLED":"PLAYBACK_FAILED");
 }
 

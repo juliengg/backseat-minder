@@ -532,7 +532,8 @@ def show_viewer(device) -> int:
     test_row.pack(fill="x", padx=4, pady=4)
     test_buttons = []
     for action in TEST_COMMANDS:
-        button = tk.Button(test_row, text=f"Test {action}", state="disabled",
+        label = "Test Call to 911" if action == "Call" else f"Test {action}"
+        button = tk.Button(test_row, text=label, state="disabled",
                            command=lambda action=action: send_test(action))
         button.pack(side="left", padx=(0, 4))
         test_buttons.append(button)

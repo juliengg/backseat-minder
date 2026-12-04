@@ -74,7 +74,7 @@ int main() {
     for(uint64_t t=0;t<=180000;t+=3000) w.sample(1000+t,90+2*float(t)/60000,true);
     w.tick(181000,true,false,true);
     assert(std::fabs(w.forecast_f-110)<.001);
-    assert(w.next(a)&&a.kind==Kind::Call&&!std::strcmp(a.number,"+13464421981"));
+    assert(w.next(a)&&a.kind==Kind::Call&&!std::strcmp(a.number,"911"));
     w.submitted(a.kind); assert(w.call_attempted); drain(w,Kind::Text);
     for(uint64_t t=183000;t<240000;t+=3000) {w.sample(1000+t,110,true);w.tick(1000+t,true,false,true);assert(!w.next(a));}
     w.cancel(); assert(w.state==State::Suppressed&&!w.next(a));
@@ -134,5 +134,6 @@ int main() {
 
     assert(stop_text(" STOP\r\n")&&stop_text("sToP")&&!stop_text("stop now")&&!stop_text(nullptr)&&!stop_text("st"));
     assert(cellular::valid_call_number("933")&&!cellular::valid_number("933"));
+    assert(cellular::valid_call_number("911") && !cellular::valid_number("911"));
     puts("PASS: alert timeline, beacon gating, rolling device regression, forecast threshold, one call, cancel/suppression/rearm");
 }

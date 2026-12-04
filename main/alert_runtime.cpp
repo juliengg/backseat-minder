@@ -179,7 +179,7 @@ void alert_runtime_poll_tests(uint8_t requests)
             load_test_recipients();
         } else if (requests == telemetry_test::CALL) {
             if (setup_mode_emergency_alerts_enabled()) {
-                cellular_link_send_call(alert::EMERGENCY_SERVICES_NUMBER, true);
+                cellular_link_send_call(cellular::EMERGENCY_SERVICES_NUMBER, true);
             } else {
                 cellular_diagnostics_record("TEST_CALL_DISABLED");
             }

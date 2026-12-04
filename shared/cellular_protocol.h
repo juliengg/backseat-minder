@@ -24,6 +24,7 @@ constexpr uint32_t HORN_RESULT_TIMEOUT_MS = 3000;
 constexpr const char *ALERT_STOP_COMMAND = "ALERT_STOP";
 constexpr const char *TEST_STOP_COMMAND = "TEST_STOP";
 constexpr uint32_t CALL_RESULT_TIMEOUT_MS = 170000;
+constexpr char EMERGENCY_SERVICES_NUMBER[] = "911";
 enum class Action { Sms, Horn, Call };
 
 inline bool valid_number(const char *number)
@@ -39,9 +40,11 @@ inline bool valid_number(const char *number)
     return digits >= 7;
 }
 
-// 933 is the explicitly configured bench destination; SMS validation stays strict.
+// Voice calls also accept the 911 emergency and 933 bench short codes.
 inline bool valid_call_number(const char *number) {
-    return number && (!strcmp(number, "933") || valid_number(number));
+    return number && (!strcmp(number, "933") ||
+                      !strcmp(number, EMERGENCY_SERVICES_NUMBER) ||
+                      valid_number(number));
 }
 
 inline bool valid_message(const char *message)
