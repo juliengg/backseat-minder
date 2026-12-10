@@ -19,6 +19,7 @@ struct Checkpoint {
 };
 struct Config {
     char numbers[4][32] = {}; // Driver, then three emergency contacts.
+    char emergency_call_number[cellular::PHONE_CAPACITY] = {};
     bool emergency_call_enabled = false;
 };
 // Fixed-size, allocation-free controller. All times are monotonic milliseconds.
@@ -140,8 +141,12 @@ public:
         if (state != State::Active) return false;
         // Call has priority over texts waiting for the modem. Horn start is brief.
         if (horn_pending) { out = {}; out.kind=Kind::Horn; return true; }
-        if (call_pending && !call_attempted) {
-            out={}; out.kind=Kind::Call; std::strcpy(out.number,cellular::EMERGENCY_SERVICES_NUMBER); return true;
+        if (call_pending && !call_attempted && config.emergency_call_enabled &&
+            cellular::valid_call_number(config.emergency_call_number)) {
+            out = {};
+            out.kind = Kind::Call;
+            std::strcpy(out.number, config.emergency_call_number);
+            return true;
         }
         if (!queued) return false;
         out=queue[0]; return true;

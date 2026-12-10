@@ -41,6 +41,7 @@ CELLULAR_STATUSES = {
     "TEST_CALL_DRY_RUN": ("Voice calls disabled in secondary firmware", "darkorange"),
     "TEST_CALL_CANCELLED": ("Call test cancelled", "blue"),
     "TEST_CALL_DISABLED": ("Enable Emergency alerts in device setup to test the call", "darkorange"),
+    "TEST_CALL_NO_NUMBER": ("Save an Emergency call number in device setup", "red"),
     "TEST_ALERT_ACTIVE": ("Test skipped while an alert is active", "darkorange"),
     "TEST_BUSY": ("Test skipped while another action is in progress", "darkorange"),
     "TEST_NO_CONTACTS": ("Save a driver or emergency contact number in setup", "red"),
@@ -532,8 +533,7 @@ def show_viewer(device) -> int:
     test_row.pack(fill="x", padx=4, pady=4)
     test_buttons = []
     for action in TEST_COMMANDS:
-        label = "Test Call to 911" if action == "Call" else f"Test {action}"
-        button = tk.Button(test_row, text=label, state="disabled",
+        button = tk.Button(test_row, text=f"Test {action}", state="disabled",
                            command=lambda action=action: send_test(action))
         button.pack(side="left", padx=(0, 4))
         test_buttons.append(button)

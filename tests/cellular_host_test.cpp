@@ -450,9 +450,9 @@ static void test_voice() {
     incomingPdu = "00040B915155214365F700004210203040500005C82293F904";
     injectIncoming = true;
     injectBusyCommand = injectHornDuringSms = true;
-    request("CALL|911\n");
+    request("CALL|+15550100123\n");
     assert(primary.tx.find("CALL_RESULT|OK\n") != std::string::npos);
-    assert(modem.tx.find("ATD911;\r\n") != std::string::npos);
+    assert(modem.tx.find("ATD+15550100123;\r\n") != std::string::npos);
     assert(primary.tx.find("RESULT|ERROR|BUSY") != std::string::npos);
     assert(primary.tx.find("HORN_RESULT|ERROR|BUSY") != std::string::npos);
     assert(MCP2515::frames.empty());
@@ -548,10 +548,10 @@ static void test_dashboard_commands() {
     assert(submissions==(SEND_REAL_SMS ? 1u : 0u));
 
     reset();
-    request("TEST_CALL|911\n");
+    request("TEST_CALL|+15550100123\n");
     if (ENABLE_VOICE_CALLS) {
         assert(primary.tx=="CALL_ACCEPTED\nCALL_RESULT|OK\n");
-        assert(modem.tx.find("ATD911;\r\n")!=std::string::npos);
+        assert(modem.tx.find("ATD+15550100123;\r\n")!=std::string::npos);
         assert(modem.tx.find(playbackCommand) != std::string::npos);
         assert(modem.tx.find("AT+CHUP\r\n")!=std::string::npos);
         assert(!dialed && !sms_service::voiceConnected);

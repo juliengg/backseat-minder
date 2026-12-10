@@ -285,6 +285,11 @@ class CellularStatusTests(unittest.TestCase):
             self.assertEqual(cellular_view(self.snapshot(status))[1], "red")
         self.assertIn("missing, locked", cellular_view(self.snapshot("SIM_NOT_READY"))[0])
 
+    def test_call_without_saved_number_points_to_setup(self):
+        text, color, _ = cellular_view(self.snapshot("TEST_CALL_NO_NUMBER"))
+        self.assertEqual(color, "red")
+        self.assertIn("Emergency call number", text)
+
     def test_repeated_snapshot_replaces_history_and_reboot_clears_it(self):
         label, history = Mock(), Mock()
         sample = self.snapshot("ACCEPTED", "DRY_RUN")

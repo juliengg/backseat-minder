@@ -43,6 +43,7 @@
 #define NVS_KEY_EC2     "ec2"
 #define NVS_KEY_EC3     "ec3"
 #define NVS_KEY_EMERG   "emerg_alerts"
+#define NVS_KEY_CALL    "emerg_call"
 
 #define MAX_PHONE_LEN   32
 // Room for up to 63 four-byte UTF-8 characters plus the terminator.
@@ -71,6 +72,7 @@ typedef struct {
     char ec1[MAX_PHONE_LEN];
     char ec2[MAX_PHONE_LEN];
     char ec3[MAX_PHONE_LEN];
+    char emergency_call_number[MAX_PHONE_LEN];
     bool emerg_alerts;
 } bsm_config_t;
 
@@ -99,6 +101,9 @@ static void nvs_load_config(bsm_config_t *cfg)
     len = sizeof(cfg->ec3);
     nvs_get_str(h, NVS_KEY_EC3, cfg->ec3, &len);
 
+    len = sizeof(cfg->emergency_call_number);
+    nvs_get_str(h, NVS_KEY_CALL, cfg->emergency_call_number, &len);
+
     uint8_t ea = 0;
     nvs_get_u8(h, NVS_KEY_EMERG, &ea);
     cfg->emerg_alerts = (ea == 1);
@@ -120,6 +125,7 @@ static esp_err_t nvs_save_config(const bsm_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_str(h, NVS_KEY_EC1, cfg->ec1);
     if (err == ESP_OK) err = nvs_set_str(h, NVS_KEY_EC2, cfg->ec2);
     if (err == ESP_OK) err = nvs_set_str(h, NVS_KEY_EC3, cfg->ec3);
+    if (err == ESP_OK) err = nvs_set_str(h, NVS_KEY_CALL, cfg->emergency_call_number);
     if (err == ESP_OK) err = nvs_set_u8(h, NVS_KEY_EMERG, cfg->emerg_alerts ? 1 : 0);
     if (err == ESP_OK) err = nvs_commit(h);
     if (err != ESP_OK)
@@ -131,67 +137,60 @@ static esp_err_t nvs_save_config(const bsm_config_t *cfg)
 
 // ─── URL Decode ────────────────────────────────────────────────────────
 
-static char hex_to_char(char hi, char lo)
+static int hex_digit(char c)
 {
-    auto unhex = [](char c) -> int {
-        if (c >= '0' && c <= '9') return c - '0';
-        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-        return 0;
-    };
-    return (char)((unhex(hi) << 4) | unhex(lo));
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
 }
 
-static void url_decode(const char *src, char *dst, size_t dst_size)
+static bool url_decode(const char *src, const char *end, char *dst, size_t dst_size)
 {
-    size_t di = 0;
-    size_t si = 0;
-    size_t src_len = strlen(src);
-
-    while (si < src_len && di < dst_size - 1) {
-        if (src[si] == '%' && si + 2 < src_len) {
-            dst[di++] = hex_to_char(src[si+1], src[si+2]);
-            si += 3;
-        } else if (src[si] == '+') {
-            dst[di++] = ' ';
-            si++;
+    while (src < end && dst_size > 1) {
+        if (*src == '%') {
+            if (end - src < 3) break;
+            const int hi = hex_digit(src[1]);
+            const int lo = hex_digit(src[2]);
+            if (hi < 0 || lo < 0 || (hi == 0 && lo == 0)) break;
+            *dst++ = static_cast<char>((hi << 4) | lo);
+            src += 3;
         } else {
-            dst[di++] = src[si++];
+            *dst++ = *src == '+' ? ' ' : *src;
+            ++src;
         }
+        --dst_size;
     }
-    dst[di] = '\0';
+    *dst = '\0';
+    return src == end;
 }
 
 // Extract a named field from an application/x-www-form-urlencoded body.
-// Writes decoded value into `out` (up to out_size-1 chars).
-static void form_get_field(const char *body, const char *key, char *out, size_t out_size)
+// A missing field is empty. Return false if the full value could not be decoded.
+static bool form_get_field(const char *body, const char *key, char *out, size_t out_size)
 {
     out[0] = '\0';
     size_t key_len = strlen(key);
     const char *p = body;
 
     while (*p) {
-        // find '=' separator
-        const char *eq = strchr(p, '=');
-        if (!eq) break;
-
-        size_t field_len = (size_t)(eq - p);
-        const char *amp = strchr(eq + 1, '&');
-        const char *val_end = amp ? amp : (eq + 1 + strlen(eq + 1));
-
-        if (field_len == key_len && strncmp(p, key, key_len) == 0) {
-            size_t val_len = (size_t)(val_end - (eq + 1));
-            // A UTF-8 byte can occupy three bytes in a percent-encoded form.
-            char raw[3 * (MAX_NAME_LEN - 1) + 1] = {};
-            if (val_len >= sizeof(raw)) val_len = sizeof(raw) - 1;
-            strncpy(raw, eq + 1, val_len);
-            raw[val_len] = '\0';
-            url_decode(raw, out, out_size);
-            return;
-        }
-
-        p = amp ? amp + 1 : val_end;
+        const char *end = p + strcspn(p, "&");
+        const char *eq = static_cast<const char *>(memchr(p, '=', end - p));
+        if (eq && static_cast<size_t>(eq - p) == key_len && strncmp(p, key, key_len) == 0)
+            return url_decode(eq + 1, end, out, out_size);
+        p = *end ? end + 1 : end;
     }
+    return true;
+}
+
+static void normalize_phone_number(char *number)
+{
+    char *out = number;
+    for (const char *p = number; *p; ++p) {
+        if (*p == ' ' || *p == '-' || *p == '(' || *p == ')' || *p == '.') continue;
+        *out++ = *p;
+    }
+    *out = '\0';
 }
 
 // ─── HTML ──────────────────────────────────────────────────────────────
@@ -365,9 +364,14 @@ static bool build_portal_html(char *buf, size_t buf_size, const bsm_config_t *cf
             "<input type='checkbox' name='emerg_alerts' value='1' %s>"
             "<div class='toggle-text'>"
               "<div class='label'>Emergency alerts</div>"
-              "<div class='desc'><em>ON</em> = device may contact emergency services</div>"
+              "<div class='desc'>Enable voice calls to the number below.</div>"
             "</div>"
           "</label>"
+          "<div class='field'>"
+            "<label for='emerg_call'>Emergency call number</label>"
+            "<input type='tel' id='emerg_call' name='emerg_call' enterkeyhint='done' maxlength='%u' placeholder='+1 555 000 0004' value='%s'>"
+            "<small>Used for Test Call and automatic escalation. Leave blank to skip voice calls.</small>"
+          "</div>"
 
           "<button type='submit'>Confirm &amp; Start</button>"
           "<p class='required-note'>* required</p>"
@@ -380,7 +384,9 @@ static bool build_portal_html(char *buf, size_t buf_size, const bsm_config_t *cf
         html_escape(cfg->ec1).c_str(),
         html_escape(cfg->ec2).c_str(),
         html_escape(cfg->ec3).c_str(),
-        cfg->emerg_alerts ? "checked" : ""
+        cfg->emerg_alerts ? "checked" : "",
+        MAX_PHONE_LEN - 1u,
+        html_escape(cfg->emergency_call_number).c_str()
     );
     return length >= 0 && static_cast<size_t>(length) < buf_size;
 }
@@ -544,12 +550,30 @@ static esp_err_t confirm_post_handler(httpd_req_t *req)
     form_get_field(body, "ec1",   cfg.ec1,   sizeof(cfg.ec1));
     form_get_field(body, "ec2",   cfg.ec2,   sizeof(cfg.ec2));
     form_get_field(body, "ec3",   cfg.ec3,   sizeof(cfg.ec3));
+    bool call_number_ok = form_get_field(body, "emerg_call", cfg.emergency_call_number,
+                                         sizeof(cfg.emergency_call_number));
+    if (cfg.emergency_call_number[0]) {
+        normalize_phone_number(cfg.emergency_call_number);
+        call_number_ok = call_number_ok && cellular::valid_call_number(cfg.emergency_call_number);
+    }
 
     char ea_val[4] = {};
     form_get_field(body, "emerg_alerts", ea_val, sizeof(ea_val));
     cfg.emerg_alerts = (strcmp(ea_val, "1") == 0);
 
     free(body);
+
+    if (!call_number_ok) {
+        httpd_resp_set_status(req, "400 Bad Request");
+        httpd_resp_set_type(req, "text/html");
+        httpd_resp_send(req,
+            "<!DOCTYPE html><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<h1>Check the emergency call number</h1>"
+            "<p>Enter a phone number with 7 to 15 digits and an optional leading +, "
+            "a supported short code (911 or 933), or leave the field blank.</p>"
+            "<p><a href='/'>Return to setup</a></p>", HTTPD_RESP_USE_STRLEN);
+        return ESP_FAIL;
+    }
 
     char alert[cellular::MAX_MESSAGE + 1];
     if (!build_alert_message(cfg.name, alert, sizeof(alert))) {
@@ -762,7 +786,8 @@ bool setup_mode_get_name(char *buffer, size_t capacity)
     return true;
 }
 
-bool setup_mode_get_contact(unsigned index, char *buffer, size_t capacity)
+static bool get_saved_number(const char *key, char *buffer, size_t capacity,
+                             bool (*valid_number)(const char *))
 {
     if (!buffer || capacity == 0) return false;
     buffer[0] = '\0';
@@ -770,25 +795,33 @@ bool setup_mode_get_contact(unsigned index, char *buffer, size_t capacity)
     if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle) != ESP_OK) return false;
     char saved[MAX_PHONE_LEN] = {};
     size_t length = sizeof(saved);
-    const char *keys[] = {NVS_KEY_PHONE, NVS_KEY_EC1, NVS_KEY_EC2, NVS_KEY_EC3};
-    if (index >= 4) { nvs_close(handle); return false; }
-    const esp_err_t result = nvs_get_str(handle, keys[index], saved, &length);
+    const esp_err_t result = nvs_get_str(handle, key, saved, &length);
     nvs_close(handle);
     if (result != ESP_OK) return false;
 
-    char normalized[MAX_PHONE_LEN] = {};
-    size_t used = 0;
-    for (const char *p = saved; *p; ++p) {
-        if (*p == ' ' || *p == '-' || *p == '(' || *p == ')' || *p == '.') continue;
-        normalized[used++] = *p;
-    }
-    if (!cellular::valid_number(normalized) || used + 1 > capacity) return false;
-    memcpy(buffer, normalized, used + 1);
+    normalize_phone_number(saved);
+    if (!valid_number(saved)) return false;
+    const size_t count = strlen(saved) + 1;
+    if (count > capacity) return false;
+    memcpy(buffer, saved, count);
     return true;
+}
+
+bool setup_mode_get_contact(unsigned index, char *buffer, size_t capacity)
+{
+    const char *keys[] = {NVS_KEY_PHONE, NVS_KEY_EC1, NVS_KEY_EC2, NVS_KEY_EC3};
+    if (index >= sizeof(keys) / sizeof(keys[0])) {
+        if (buffer && capacity) buffer[0] = '\0';
+        return false;
+    }
+    return get_saved_number(keys[index], buffer, capacity, cellular::valid_number);
 }
 
 bool setup_mode_get_phone_number(char *buffer, size_t capacity) {
     return setup_mode_get_contact(0, buffer, capacity);
+}
+bool setup_mode_get_emergency_call_number(char *buffer, size_t capacity) {
+    return get_saved_number(NVS_KEY_CALL, buffer, capacity, cellular::valid_call_number);
 }
 bool setup_mode_emergency_alerts_enabled() {
     nvs_handle_t handle;

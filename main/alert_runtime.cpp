@@ -67,6 +67,8 @@ void incoming(const char *sender, const char *text) {
 void refresh_config() {
     for(unsigned i=0;i<4;++i)
         setup_mode_get_contact(i,workflow.config.numbers[i],sizeof(workflow.config.numbers[i]));
+    setup_mode_get_emergency_call_number(workflow.config.emergency_call_number,
+                                         sizeof(workflow.config.emergency_call_number));
     workflow.config.emergency_call_enabled=setup_mode_emergency_alerts_enabled();
 }
 }
@@ -178,10 +180,13 @@ void alert_runtime_poll_tests(uint8_t requests)
         } else if (requests == telemetry_test::SMS) {
             load_test_recipients();
         } else if (requests == telemetry_test::CALL) {
-            if (setup_mode_emergency_alerts_enabled()) {
-                cellular_link_send_call(cellular::EMERGENCY_SERVICES_NUMBER, true);
-            } else {
+            char number[cellular::PHONE_CAPACITY];
+            if (!setup_mode_emergency_alerts_enabled()) {
                 cellular_diagnostics_record("TEST_CALL_DISABLED");
+            } else if (!setup_mode_get_emergency_call_number(number, sizeof(number))) {
+                cellular_diagnostics_record("TEST_CALL_NO_NUMBER");
+            } else {
+                cellular_link_send_call(number, true);
             }
         } else if (requests == telemetry_test::HORN) {
             cellular_link_send_horn(true);

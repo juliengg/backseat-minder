@@ -12,6 +12,9 @@ static std::vector<std::string> texts,calls;
 static std::vector<std::string> testTexts, testCalls;
 static unsigned testHorns=0, testStops=0;
 static bool testLinkBusy=false, callEnabled=true, duplicateContact=false;
+static constexpr char emergencyCallNumber[] = "+15550100123";
+static const char *savedCallNumber = emergencyCallNumber;
+static std::string lastDiagnostic;
 static void (*handler)(const char *,const char *)=nullptr;
 int64_t esp_timer_get_time(){return now;}
 esp_err_t nvs_open(const char *,int,nvs_handle_t *h){*h=1;return failed?ESP_FAIL:ESP_OK;}
@@ -36,6 +39,14 @@ bool setup_mode_get_contact(unsigned i,char *out,size_t cap){
     return true;
 }
 bool setup_mode_emergency_alerts_enabled(){return callEnabled;}
+bool setup_mode_get_emergency_call_number(char *out, size_t capacity) {
+    if (!savedCallNumber[0] || std::strlen(savedCallNumber) >= capacity) {
+        if (capacity) out[0] = '\0';
+        return false;
+    }
+    std::strcpy(out, savedCallNumber);
+    return true;
+}
 void cellular_link_set_sms_handler(void (*h)(const char *,const char *)){handler=h;}
 void cellular_link_cancel_alert(){++cancels;}
 void cellular_link_cancel_test(){if(testLinkBusy) ++testStops;}
@@ -46,7 +57,7 @@ esp_err_t cellular_link_send_sms(const char *n,const char *m,bool test){
 esp_err_t cellular_link_send_call(const char *n,bool test){(test ? testCalls : calls).emplace_back(n);return ESP_OK;}
 esp_err_t cellular_link_send_horn(bool test){assert(test);++testHorns;return ESP_OK;}
 esp_err_t cellular_link_start_alarm(){++alarms;return ESP_OK;}
-void cellular_diagnostics_record(const char *){}
+void cellular_diagnostics_record(const char *status){lastDiagnostic=status;}
 int main(){
     BeaconStatus away{true,false,false,0,false},near{true,true,true,-60,false};
     alert_runtime_init();assert(handler);
@@ -61,7 +72,7 @@ int main(){
     assert(!alert_runtime_suppressed()&&!savedLatch);
     now=8000000;alert_runtime_poll(true,away);
     for(int i=0;i<=60;++i){now=8000000+i*3000000LL;alert_runtime_sample(90+float(i)/10,true);alert_runtime_poll(true,away);}
-    assert(calls.size()==1&&calls[0]=="911");
+    assert(calls.size()==1&&calls[0]==emergencyCallNumber);
     const auto elapsed_before_call_reboot=workflow.elapsed(now_ms());
     workflow=alert::Workflow{};now=0;alert_runtime_init();
     assert(alert_runtime_active() && workflow.call_attempted && !workflow.forecast_valid);
@@ -156,11 +167,15 @@ int main(){
     duplicateContact=false;
     callEnabled=false;
     alert_runtime_poll_tests(telemetry_test::CALL);
-    assert(testCalls.empty());
+    assert(testCalls.empty() && lastDiagnostic=="TEST_CALL_DISABLED");
     callEnabled=true;
+    savedCallNumber="";
+    alert_runtime_poll_tests(telemetry_test::CALL);
+    assert(testCalls.empty() && lastDiagnostic=="TEST_CALL_NO_NUMBER");
+    savedCallNumber=emergencyCallNumber;
     alert_runtime_poll_tests(telemetry_test::CALL);
     alert_runtime_poll_tests(telemetry_test::HORN);
-    assert(testHorns==1 && testCalls==std::vector<std::string>{"911"});
+    assert(testHorns==1 && testCalls==std::vector<std::string>{emergencyCallNumber});
     assert(workflow.state==alert::State::Armed && !workflow.call_attempted);
     assert(savedIncident==before_tests && cancels==before_cancels && alarms==before_alarms);
 

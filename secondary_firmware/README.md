@@ -365,15 +365,16 @@ Bench acceptance remains pending; no boards were flashed during implementation.
 
 See [ALERT_WORKFLOW.md](../ALERT_WORKFLOW.md) for the complete on-device alert
 sequence, cancellation, sleep policy, forecasts, and build/test instructions.
-The primary sends `CALL|911` and `HORN_REPEAT` as needed. `ALERT_STOP` is an
+The primary sends `CALL|<number>` and `HORN_REPEAT` as needed. `ALERT_STOP` is an
 urgent control command accepted during modem operations. It stops the repeating
 horn and cancels/hangs up an active call. The modem reads/forwards stored incoming
 SMS between voice transactions so authorized STOP messages can reach the primary.
 
 Build `esp32_wroom_32_alerts` to enable real SMS and voice. Existing default and
 real-SMS environments retain their previous transmission settings. The default
-still transmits CAN for horn commands, as before. The dashboard requests a
-test call with `TEST_CALL|911`.
+still transmits CAN for horn commands, as before. The dashboard sends `TEST_CALL`
+to the primary, which forwards `TEST_CALL|<number>` to the secondary. Both call
+paths use the **Emergency call number** saved in the setup portal.
 
 The voice API is `sms_service::call(number, service_primary)`. It shares the modem
 and incoming SMS parser. It returns nullptr when the recording completes, otherwise

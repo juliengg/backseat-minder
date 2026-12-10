@@ -35,7 +35,7 @@ be lower than USB. Old image frames are replaced rather than
 building an unbounded backlog; sensor and driver packets take priority.
 
 - **Test SMS** sends a test message once to each saved driver or emergency contact number.
-- **Test Call to 911** places a live call, plays the recording, and hangs up when playback finishes. It uses the **Emergency alerts** setting in device setup. Arrange the test with your [local dispatch center via its non-emergency number](https://www.911.gov/calling-911/frequently-asked-questions/).
+- **Test Call** dials the **Emergency call number** saved in device setup, plays the recording, and hangs up when playback finishes. Turn on **Emergency alerts** and use a number you control for a live test.
 - **Test Horn** runs one short horn burst.
 
 The buttons require updated primary and secondary firmware. For live SMS and

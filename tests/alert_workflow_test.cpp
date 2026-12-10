@@ -4,8 +4,10 @@
 #include <initializer_list>
 #include "alert_workflow.h"
 using namespace alert;
+constexpr char emergency_call_number[] = "+15550100123";
 static Workflow make() {
     Workflow w; w.config.emergency_call_enabled=true;
+    std::strcpy(w.config.emergency_call_number, emergency_call_number);
     for(unsigned i=0;i<4;++i) std::snprintf(w.config.numbers[i],32,"+1555123456%u",i);
     w.tick(0,false,true,true); // Qualify the driver before timeline tests.
     return w;
@@ -74,7 +76,7 @@ int main() {
     for(uint64_t t=0;t<=180000;t+=3000) w.sample(1000+t,90+2*float(t)/60000,true);
     w.tick(181000,true,false,true);
     assert(std::fabs(w.forecast_f-110)<.001);
-    assert(w.next(a)&&a.kind==Kind::Call&&!std::strcmp(a.number,"911"));
+    assert(w.next(a)&&a.kind==Kind::Call&&!std::strcmp(a.number,emergency_call_number));
     w.submitted(a.kind); assert(w.call_attempted); drain(w,Kind::Text);
     for(uint64_t t=183000;t<240000;t+=3000) {w.sample(1000+t,110,true);w.tick(1000+t,true,false,true);assert(!w.next(a));}
     w.cancel(); assert(w.state==State::Suppressed&&!w.next(a));
@@ -92,6 +94,13 @@ int main() {
     w=make(); w.config.emergency_call_enabled=false;w.tick(0,true,false,true);drain(w,Kind::Text);
     for(uint64_t t=0;t<=180000;t+=3000) w.sample(t,100+float(t)/60000,true);
     w.tick(180000,true,false,true);assert(drain(w,Kind::Text)==4);assert(!w.call_attempted);
+    for (const char *number : {"", "invalid"}) {
+        w=make(); std::strcpy(w.config.emergency_call_number,number);
+        w.tick(0,true,false,true); drain(w,Kind::Text);
+        for(uint64_t t=0;t<=180000;t+=3000) w.sample(t,100+float(t)/60000,true);
+        w.tick(180000,true,false,true);
+        assert(w.forecast_f>FORECAST_THRESHOLD_F && drain(w,Kind::Text)==4 && !w.call_attempted);
+    }
     w=make();w.tick(0,true,false,true);drain(w,Kind::Text);
     for(uint64_t t=0;t<=180000;t+=3000) w.sample(t,84+float(t)/60000*2,true);
     w.tick(180000,true,false,true);assert(w.forecast_f==104.0f);assert(drain(w,Kind::Text)==4);

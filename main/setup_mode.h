@@ -13,4 +13,6 @@ bool setup_mode_get_name(char *buffer, size_t capacity);
 
 // Normalized saved recipient: index 0 driver; indices 1..3 emergency contacts.
 bool setup_mode_get_contact(unsigned index, char *buffer, size_t capacity);
+// Normalized voice call destination. Clears the output if missing or invalid.
+bool setup_mode_get_emergency_call_number(char *buffer, size_t capacity);
 bool setup_mode_emergency_alerts_enabled();
